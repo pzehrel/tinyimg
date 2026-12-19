@@ -1,12 +1,14 @@
 import { Buffer } from 'node:buffer'
-import { createServer } from 'node:http'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { EventEmitter } from 'node:events'
+import http, { createServer } from 'node:http'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { HttpClient } from '../src/http-client'
 
 describe('httpClient', () => {
   const client = new HttpClient()
   let server: ReturnType<typeof createServer>
   let port: number
+  const closed = vi.fn()
 
   beforeAll(async () => {
     server = createServer((req, res) => {
@@ -22,6 +24,15 @@ describe('httpClient', () => {
           res.writeHead(200, { 'Content-Type': 'application/json', 'X-Echo': '1' })
           res.end(JSON.stringify({ method: req.method, headers: req.headers, body: body.toString() }))
         })
+        return
+      }
+
+      if (pathname === '/partial' || pathname === '/abort') {
+        res.on('close', closed)
+        res.writeHead(200, { 'Content-Length': '100' })
+        res.write('partial')
+        if (pathname === '/abort')
+          setTimeout(() => res.destroy(), 10)
         return
       }
 
@@ -80,6 +91,14 @@ describe('httpClient', () => {
     expect(json.body).toBe(body.toString())
   })
 
+  it.each(['/partial', '/abort'])('discards incomplete bodies and closes %s', async (route) => {
+    closed.mockClear()
+    await expect(client.download(`http://localhost:${port}${route}`, { timeout: 250 }))
+      .rejects
+      .toThrow(route === '/partial' ? 'Request timeout' : 'Premature close')
+    await vi.waitFor(() => expect(closed).toHaveBeenCalledTimes(1))
+  })
+
   it('request() throws on timeout', async () => {
     await expect(
       client.request({ url: `http://localhost:${port}/slow`, timeout: 50 }),
@@ -105,4 +124,27 @@ describe('httpClient', () => {
       'Download failed with status 404',
     )
   })
+})
+
+it('destroys a late response and ignores further events after timeout', async () => {
+  vi.useFakeTimers()
+  const req = Object.assign(new EventEmitter(), { end: vi.fn(), destroy: vi.fn() })
+  const res = Object.assign(new EventEmitter(), { destroy: vi.fn() })
+  const spy = vi.spyOn(http, 'request').mockReturnValue(req as unknown as http.ClientRequest)
+  try {
+    const result = new HttpClient().request({ url: 'http://localhost', timeout: 10 }).catch(error => error)
+    await vi.advanceTimersByTimeAsync(10)
+    req.emit('response', res)
+    res.emit('error', new Error('late'))
+    req.emit('error', new Error('late'))
+    res.emit('end')
+    expect((await result).message).toBe('Request timeout')
+    expect(req.destroy).toHaveBeenCalledTimes(1)
+    expect(res.destroy).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  }
+  finally {
+    spy.mockRestore()
+    vi.useRealTimers()
+  }
 })

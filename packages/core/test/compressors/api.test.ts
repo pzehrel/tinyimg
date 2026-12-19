@@ -118,7 +118,7 @@ describe('apiCompress', () => {
     expect(client.request).toHaveBeenCalledTimes(1)
   })
 
-  it('maps 500 to ServerError and retries up to 2 times', async () => {
+  it('maps 500 to ServerError without replaying POST', async () => {
     const client = createMockClient(
       async () => ({
         status: 500,
@@ -130,29 +130,7 @@ describe('apiCompress', () => {
     await expect(apiCompress(Buffer.from('input'), 'test-key', client)).rejects.toThrow(
       ServerError,
     )
-    expect(client.request).toHaveBeenCalledTimes(3)
-  })
-
-  it('recovers after a single 5xx error', async () => {
-    let calls = 0
-    const client = createMockClient(
-      async () => {
-        calls++
-        if (calls === 1) {
-          return { status: 503, headers: {}, data: Buffer.from('') }
-        }
-        return {
-          status: 201,
-          headers: { location: 'https://api.tinify.com/output/ok' },
-          data: Buffer.from(''),
-        }
-      },
-      async () => Buffer.from('recovered'),
-    )
-
-    const result = await apiCompress(Buffer.from('input'), 'test-key', client)
-    expect(result.buffer.toString()).toBe('recovered')
-    expect(calls).toBe(2)
+    expect(client.request).toHaveBeenCalledTimes(1)
   })
 
   it('wraps network errors in ConnectionError and preserves cause', async () => {

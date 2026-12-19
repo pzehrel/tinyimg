@@ -114,7 +114,8 @@ export function createReporter(options: ReporterOptions) {
         items.push({ name: clean(name), result })
     },
     logError(name: string, result: CompressFileResult): void {
-      reporter.error(`${clean(name)}: ${clean(result.error?.message || 'Unknown error')}`)
+      const trace = result.diagnostics?.join(' · ')
+      reporter.error(`${clean(name)}: ${clean(result.error?.message || 'Unknown error')}${trace ? ` · ${trace}` : ''}`)
     },
     logSummary(summary?: ReporterSummary): void {
       const s = summary ?? stats.getSummary()
@@ -129,6 +130,8 @@ export function createReporter(options: ReporterOptions) {
           tags.push(t('cli.output.usedCache'))
         if (result.convertedPngToJpg)
           tags.push(t('log.converted'))
+        if (result.diagnostics)
+          tags.push(...result.diagnostics)
         const delta = change(result.originalSize, result.compressedSize)
         const sizes = result.alreadyProcessed && !result.convertedPngToJpg
           ? size(result.compressedSize)

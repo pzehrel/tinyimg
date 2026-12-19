@@ -28,6 +28,10 @@ export interface PluginOptions extends Omit<CompressFileOptions, 'filePath'> {
    * @default 5 * 1024 * 1024
    */
   maxFileSize?: number
+  /** Per remote request, in milliseconds. */
+  timeoutMs?: number
+  /** Shared across remote attempts for one image, in milliseconds. */
+  totalTimeoutMs?: number
 
   /**
    * Whether to convert PNG images without an alpha channel to JPG.
@@ -112,6 +116,8 @@ export default function tinyimgRsbuild(options: PluginOptions = {}): RsbuildPlug
                   filePath: tmpPath,
                   strategy: options.strategy,
                   maxFileSize: options.maxFileSize,
+                  timeoutMs: options.timeoutMs,
+                  totalTimeoutMs: options.totalTimeoutMs,
                   convertPngToJpg: options.convertPngToJpg,
                   noCache: options.noCache,
                 })

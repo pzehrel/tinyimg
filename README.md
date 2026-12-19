@@ -254,6 +254,16 @@ The CLI and plugins default to a start message, one summary and actionable error
 
 Plugins use native host logging: Vite `config.logger`, Webpack `compiler.getInfrastructureLogger('tinyimg')`, and Rsbuild `api.logger`, respecting host log levels.
 
+## Timeouts and retries
+
+By default, uploading and waiting for compression have a 60-second limit. Each image shares a 120-second remote budget including queueing, backoff, key changes and channel switches. The first download byte must arrive within 60 seconds and before the budget expires. Only nonempty HTTP 200 body chunks restart the 60-second idle timer. An active download can continue past 120 seconds without a known file size. No retries start once the budget expires.
+
+An explicit per-request or total timeout is a hard cap, even when set to 60000 or 120000 respectively. Plugin options `timeoutMs` and `totalTimeoutMs` override process environment variables `TINYIMG_TIMEOUT_MS` and `TINYIMG_TOTAL_TIMEOUT_MS`. The CLI uses the same variables. Use integer milliseconds from 1 to 2147483647. Invalid values use defaults. Changing timeouts preserves cache hits.
+
+Network errors, 408, 429 and 5xx during download allow two retries at the same URL after 1 and 2 seconds. A longer `Retry-After` takes precedence. Retries stop if the wait exceeds the remaining budget. Upload timeouts, disconnects and 5xx may already have incurred a charge, so uploads stop there. Explicit API 401 or 429 responses still permit key changes or web fallback according to strategy. Explicit web upload 429 responses allow two retries. Failures preserve the original and skip cache writes.
+
+Errors and verbose logs show the actual channel (`api` or `web`), stage, attempt, elapsed time, status and fallback. The `upload+compress` stage includes waiting for compression and cannot isolate server time. The `download` stage retrieves the result. `fallback=original` indicates that the original was retained.
+
 ## Host compiler versions
 
 Plugins preserve existing peer minimums. Development and examples now use Vite 8.3.2, Webpack 5.111.1 and Rsbuild 2.2.11. See [host compatibility](docs/host-compatibility.md) for ranges, tested versions and Node requirements.

@@ -1,3 +1,4 @@
+import type { RemoteOptions } from './compressors/remote'
 import { Buffer } from 'node:buffer'
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -7,6 +8,7 @@ import sharp from 'sharp'
 import { getCacheDir, getUserCacheDir, readCache, writeCache } from './cache'
 import { apiCompress } from './compressors/api'
 import { localCompress } from './compressors/local'
+import { remoteBudget } from './compressors/remote'
 import { webCompress } from './compressors/web'
 import { canConvertToJpg, convertPngToJpg, isProcessed, markProcessed } from './convert'
 import { AccountError } from './errors'
@@ -15,7 +17,7 @@ import { getCompressionKeys, invalidateKey } from './key-manager'
 export type ImageExtension = 'png' | 'jpg' | 'jpeg' | 'webp' | 'avif'
 export type CompressionStrategy = 'API_ONLY' | 'RANDOM' | 'API_FIRST' | 'AUTO'
 
-export interface CompressFileOptions {
+export interface CompressFileOptions extends RemoteOptions {
   filePath: string
   strategy?: CompressionStrategy
   maxFileSize?: number
@@ -35,6 +37,7 @@ export interface CompressFileResult {
   compressionCount?: number
   outputExt: ImageExtension
   cacheWarning?: string
+  diagnostics?: string[]
   error?: Error
 }
 
@@ -54,6 +57,7 @@ export async function compressFile(options: CompressFileOptions): Promise<Compre
   let originalBuffer: Buffer = Buffer.alloc(0)
   let originalSize = 0
   let originalExt: ImageExtension = 'png'
+  const diagnostics: string[] = []
   let lastCompressor = ''
 
   const result = (buffer: Buffer, outputExt: ImageExtension, extras: Partial<CompressFileResult> = {}): CompressFileResult => ({
@@ -64,6 +68,7 @@ export async function compressFile(options: CompressFileOptions): Promise<Compre
     compressor: lastCompressor,
     cached: false,
     outputExt,
+    ...(diagnostics.length ? { diagnostics } : {}),
     ...extras,
   })
 
@@ -111,6 +116,7 @@ export async function compressFile(options: CompressFileOptions): Promise<Compre
       outputExt = 'jpg'
     }
     current = await localCompress(current, maxFileSize, outputExt)
+    const budget = remoteBudget(options, diagnostics)
     const keys = await getCompressionKeys()
     const effectiveStrategy = strategy === 'AUTO' ? (keys.length ? 'API_FIRST' : 'RANDOM') : strategy
     const useApi = effectiveStrategy === 'API_ONLY' || effectiveStrategy === 'API_FIRST' || (Math.random() < 0.5 && keys.length > 0)
@@ -121,7 +127,7 @@ export async function compressFile(options: CompressFileOptions): Promise<Compre
       for (const key of keys) {
         try {
           lastCompressor = 'ApiCompressor'
-          const response = await apiCompress(current, key)
+          const response = await apiCompress(current, key, undefined, budget)
           compressed = response.buffer
           compressionCount = response.compressionCount
           break
@@ -129,6 +135,7 @@ export async function compressFile(options: CompressFileOptions): Promise<Compre
         catch (error) {
           if (!(error instanceof AccountError) || ![401, 429].includes(error.status))
             throw error
+          diagnostics.push('key rejected')
           invalidateKey(key)
           accountError = error
         }
@@ -137,12 +144,22 @@ export async function compressFile(options: CompressFileOptions): Promise<Compre
         throw accountError || new Error('No API key available for API_ONLY strategy')
     }
     if (!compressed) {
+      if (useApi)
+        diagnostics.push('fallback=web')
       lastCompressor = 'WebCompressor'
-      compressed = (await webCompress(current)).buffer
+      compressed = (await webCompress(current, undefined, undefined, budget)).buffer
     }
 
-    // Mark before caching/reporting so every consumer receives the final bytes.
-    const buffer = await markProcessed(compressed, outputExt)
+    // A close-delimited response can end cleanly inside an image. Metadata
+    // alone cannot verify the pixels. Keep the original encoded bytes.
+    let buffer: Buffer
+    try {
+      await sharp(compressed, { failOn: 'warning', animated: true }).raw().toBuffer()
+      buffer = await markProcessed(compressed, outputExt)
+    }
+    catch {
+      throw new Error('Invalid compressed image')
+    }
     let cacheWarning: string | undefined
     if (!noCache) {
       let cacheDir = homeCacheDir
@@ -161,6 +178,8 @@ export async function compressFile(options: CompressFileOptions): Promise<Compre
     return result(buffer, outputExt, { convertedPngToJpg, compressionCount, cacheWarning })
   }
   catch (error) {
+    if (diagnostics.length)
+      diagnostics.push('fallback=original')
     return result(originalBuffer, originalExt, { error: error instanceof Error ? error : new Error(String(error)) })
   }
 }
