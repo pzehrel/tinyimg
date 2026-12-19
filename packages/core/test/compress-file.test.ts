@@ -7,7 +7,7 @@ import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { compressFile } from '../src/compress-file'
 import { isProcessed, markProcessed } from '../src/convert'
-import { HttpClient } from '../src/http-client'
+import { DownloadError, HttpClient } from '../src/http-client'
 import { initKeyManager } from '../src/key-manager'
 
 describe('compression pipeline', () => {
@@ -41,6 +41,88 @@ describe('compression pipeline', () => {
     await fs.writeFile(filePath, buffer)
     return { filePath, buffer }
   }
+  it('discards late download success without retrying or caching it', async () => {
+    const { filePath, buffer } = await image()
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const download = vi.mocked(HttpClient.prototype.download)
+    download.mockImplementationOnce(async () => {
+      now = 50
+      return buffer
+    })
+    const late = await compressFile({ filePath, totalTimeoutMs: 20 })
+    expect(late.error?.message).toBe('Request timeout')
+    expect(late.buffer).toEqual(buffer)
+    expect(late.diagnostics?.at(-1)).toBe('fallback=original')
+    expect(download).toHaveBeenCalledTimes(1)
+    expect(remoteCalls).toHaveLength(1)
+    const next = await compressFile({ filePath })
+    expect(next.error).toBeUndefined()
+    expect(next.cached).toBe(false)
+    expect(remoteCalls).toHaveLength(2)
+    expect((await compressFile({ filePath })).cached).toBe(true)
+  })
+  it.each([false, true])('caches only completed long downloads (stall=%s)', async (stall) => {
+    const { filePath, buffer } = await image()
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const download = vi.mocked(HttpClient.prototype.download)
+    download.mockImplementationOnce(async (_, options) => {
+      for (now = 50000; now <= 150000; now += 50000)
+        options?.onDownloadProgress?.(now)
+      now = stall ? 210000 : 209999
+      return latestInput
+    })
+    const result = await compressFile({ filePath })
+    expect(Boolean(result.error)).toBe(stall)
+    if (stall)
+      expect(result.buffer).toEqual(buffer)
+    expect(download).toHaveBeenCalledTimes(1)
+    expect(remoteCalls).toHaveLength(1)
+    expect((await compressFile({ filePath })).cached).toBe(!stall)
+  })
+  it.each([401, 403, 429, 503])('never switches keys or caches a failed GET (%i)', async (status) => {
+    const { filePath, buffer } = await image()
+    initKeyManager({ projectKeys: ['fake-a', 'fake-b'] })
+    const download = vi.mocked(HttpClient.prototype.download)
+    download.mockRejectedValueOnce(new DownloadError(status, '600'))
+    const failed = await compressFile({ filePath })
+    expect(failed.error).toBeDefined()
+    expect(failed.buffer).toEqual(buffer)
+    expect(failed.diagnostics?.join(' ')).toContain('api download attempt=1')
+    expect(failed.diagnostics?.at(-1)).toBe('fallback=original')
+    expect(download).toHaveBeenCalledTimes(1)
+    expect(remoteCalls).toHaveLength(1)
+    expect((await compressFile({ filePath })).cached).toBe(false)
+    expect((await compressFile({ filePath, timeoutMs: 3000 })).cached).toBe(true)
+    expect(remoteCalls).toHaveLength(2)
+  })
+  it.each([0, 500, 503])('stops after uncertain POST (%i) and redacts untrusted text', async (status) => {
+    const { filePath, buffer } = await image()
+    initKeyManager({ projectKeys: ['fake-a', 'fake-b'] })
+    const request = vi.mocked(HttpClient.prototype.request)
+    request.mockImplementation(async () => {
+      const secret = 'https://example.invalid/?signature=secret fake-a'
+      if (!status)
+        throw new Error(secret)
+      return { status, headers: {}, data: Buffer.from(JSON.stringify({ message: secret })) }
+    })
+    const result = await compressFile({ filePath, timeoutMs: 4321 })
+    expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ timeout: 4321 }))
+    expect(result.buffer).toEqual(buffer)
+    expect(result.diagnostics?.join(' ')).toContain('api upload+compress attempt=1')
+    expect(JSON.stringify([result.diagnostics, result.error, result.error?.message])).not.toMatch(/secret|https|fake-a/)
+  })
+  it('shares Retry-After and the deadline across account switches', async () => {
+    const { filePath } = await image()
+    initKeyManager({ projectKeys: ['fake-a', 'fake-b'] })
+    const request = vi.mocked(HttpClient.prototype.request)
+    request.mockResolvedValueOnce({ status: 429, headers: { 'retry-after': '10' }, data: Buffer.alloc(0) })
+    const result = await compressFile({ filePath, totalTimeoutMs: 1000 })
+    expect(result.diagnostics).toContain('Retry-After exceeds deadline')
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls[0][0].timeout).toBeLessThanOrEqual(1000)
+  })
   it('caches the final converted output with correct format and size', async () => {
     const { filePath } = await image()
     const first = await compressFile({ filePath, strategy: 'API_ONLY', convertPngToJpg: true })
@@ -113,6 +195,7 @@ describe('compression pipeline', () => {
     const result = await compressFile({ filePath, strategy: 'API_FIRST' })
     expect(result.error).toBeUndefined()
     expect(result.compressor).toBe('WebCompressor')
+    expect(result.diagnostics?.join(' ')).toMatch(/api upload.*401.*fallback=web.*web upload.*web download/)
     expect(remoteCalls).toEqual(['https://api.tinify.com/shrink', 'https://api.tinify.com/shrink', 'https://tinypng.com/backend/opt/shrink'])
   })
   it('aPI_ONLY never falls back to Web', async () => {
