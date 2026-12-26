@@ -103,7 +103,7 @@ describe('apiCompress', () => {
     expect(client.request).toHaveBeenCalledTimes(1)
   })
 
-  it('maps unexpected 200 to ClientError and fails fast', async () => {
+  it('rejects HTTP 200 without a result location', async () => {
     const client = createMockClient(
       async () => ({
         status: 200,

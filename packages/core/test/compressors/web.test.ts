@@ -30,32 +30,32 @@ describe('webCompress', () => {
     expect(result.compressor).toBe('WebCompressor')
   })
 
-  it('throws ClientError when output url is missing', async () => {
+  it.each([200, 201])('rejects HTTP %i when output url is missing', async (status) => {
     const client = createMockClient(
       async () => ({
-        status: 200,
+        status,
         headers: {},
         data: Buffer.from(JSON.stringify({ output: {} })),
       }),
     )
 
-    await expect(webCompress(Buffer.from('input'), client)).rejects.toThrow(
-      ClientError,
-    )
+    await expect(webCompress(Buffer.from('input'), client)).rejects.toThrow('missing output url')
+    expect(client.request).toHaveBeenCalledTimes(1)
+    expect(client.download).not.toHaveBeenCalled()
   })
 
-  it('throws ClientError for invalid JSON response', async () => {
+  it.each([200, 201])('rejects HTTP %i with invalid JSON', async (status) => {
     const client = createMockClient(
       async () => ({
-        status: 200,
+        status,
         headers: {},
         data: Buffer.from('not-json'),
       }),
     )
 
-    await expect(webCompress(Buffer.from('input'), client)).rejects.toThrow(
-      ClientError,
-    )
+    await expect(webCompress(Buffer.from('input'), client)).rejects.toThrow('invalid JSON response')
+    expect(client.request).toHaveBeenCalledTimes(1)
+    expect(client.download).not.toHaveBeenCalled()
   })
 
   it('maps 400 to ClientError and fails fast', async () => {

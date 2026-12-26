@@ -12,8 +12,9 @@ export interface RequestOptions {
   download?: boolean
   /** Absolute performance.now() deadline inherited from the caller. */
   deadline?: number
-  /** Return the new absolute deadline after a timely, nonempty 200 GET chunk. */
+  /** Return the new absolute deadline after a timely, nonempty image chunk. */
   onDownloadProgress?: (now: number) => number
+  onDownloadStatus?: (status: number) => void
 }
 
 export interface Response {
@@ -22,8 +23,13 @@ export interface Response {
   data: Buffer
 }
 
+// Pending, empty, reset and partial responses cannot be complete images.
+export function hasResultBody(status: number) {
+  return status >= 200 && status < 300 && ![202, 204, 205, 206].includes(status)
+}
+
 export class DownloadError extends Error {
-  constructor(readonly status: number, readonly retryAfter?: string) {
+  constructor(readonly status: number, readonly retryAfter?: string, readonly location?: string) {
     super(`Download failed with status ${status}`)
   }
 }
@@ -83,8 +89,8 @@ export class HttpClient {
         }
         // A download never consumes an error body. Decide at headers so a
         // later reset or stall cannot erase the status or Retry-After.
-        if (options.download && method === 'GET' && res.statusCode && res.statusCode !== 200)
-          return fail(new DownloadError(res.statusCode, String(res.headers['retry-after'] ?? '')))
+        if (options.download && method === 'GET' && res.statusCode && !hasResultBody(res.statusCode))
+          return fail(new DownloadError(res.statusCode, String(res.headers['retry-after'] ?? ''), res.headers.location))
         if (expired())
           return fail(new Error('Request timeout'))
         const chunks: Buffer[] = []
@@ -98,7 +104,7 @@ export class HttpClient {
             return fail(new Error('Request timeout'))
           if (!chunk.length)
             return
-          if (method === 'GET' && res.statusCode === 200 && options.onDownloadProgress)
+          if (method === 'GET' && hasResultBody(res.statusCode ?? 0) && options.onDownloadProgress)
             deadline = options.onDownloadProgress(now)
           chunks.push(chunk)
         })
@@ -135,9 +141,10 @@ export class HttpClient {
 
   async download(url: string, options?: Omit<RequestOptions, 'url' | 'method' | 'download'>): Promise<Buffer> {
     const res = await this.request({ ...options, url, method: 'GET', download: true })
-    if (res.status !== 200) {
-      throw new DownloadError(res.status, String(res.headers['retry-after'] ?? ''))
+    if (!hasResultBody(res.status)) {
+      throw new DownloadError(res.status, String(res.headers['retry-after'] ?? ''), String(res.headers.location ?? ''))
     }
+    options?.onDownloadStatus?.(res.status)
     return res.data
   }
 }

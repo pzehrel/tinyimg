@@ -1,6 +1,6 @@
 import type { Buffer } from 'node:buffer'
 import UserAgent from 'user-agents'
-import { ClientError, ConnectionError } from '../errors'
+import { ConnectionError } from '../errors'
 import { HttpClient } from '../http-client'
 import { remoteBudget, transfer } from './remote'
 
@@ -47,22 +47,15 @@ export async function webCompress(
       'X-Forwarded-For': Array.from({ length: 4 }, () => Math.floor(Math.random() * 256)).join('.'),
       'Content-Type': 'application/octet-stream',
     }
+    const url = 'https://tinypng.com/backend/opt/shrink'
     const res = await transfer('web', client, {
-      url: 'https://tinypng.com/backend/opt/shrink',
+      url,
       method: 'POST',
       headers,
       body: buffer,
     }, budget, retryDelayMs, () => { concurrencyLimit = 2 })
-    let url: unknown
-    try {
-      url = JSON.parse(res.data.toString())?.output?.url
-    }
-    catch {
-      throw new ClientError('invalid JSON response', 0, 'WebCompressor')
-    }
-    if (typeof url !== 'string' || !url)
-      throw new ClientError('missing output url', 0, 'WebCompressor')
-    const compressed = await transfer('web', client, { url, headers }, budget, retryDelayMs)
+    const downloadHeaders = new URL(res.url).origin === new URL(url).origin ? headers : undefined
+    const compressed = await transfer('web', client, { url: res.url, headers: downloadHeaders }, budget, retryDelayMs)
     return { buffer: compressed.data, compressor: 'WebCompressor' }
   }
   finally {
