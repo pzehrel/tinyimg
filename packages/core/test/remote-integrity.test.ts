@@ -35,7 +35,8 @@ async function fixture(status: number, body: Buffer, stall = false) {
   const address = server.address()
   if (!address || typeof address === 'string')
     throw new Error('Missing loopback port')
-  const location = `http://127.0.0.1:${address.port}/image`
+  const location = 'https://example.invalid/image'
+  const localUrl = `http://127.0.0.1:${address.port}/image`
   const request = HttpClient.prototype.request
   vi.spyOn(HttpClient.prototype, 'request').mockImplementation(async function (this: HttpClient, options) {
     if (options.method === 'POST') {
@@ -43,7 +44,7 @@ async function fixture(status: number, body: Buffer, stall = false) {
       return { status: 201, headers: { location }, data: Buffer.alloc(0) }
     }
     expect(options.url).toBe(location)
-    return request.call(this, options)
+    return request.call(this, { ...options, url: localUrl })
   })
   return { calls, server }
 }

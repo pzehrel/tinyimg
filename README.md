@@ -254,9 +254,15 @@ The CLI and plugins default to a start message, one summary and actionable error
 
 Plugins use native host logging: Vite `config.logger`, Webpack `compiler.getInfrastructureLogger('tinyimg')`, and Rsbuild `api.logger`, respecting host log levels.
 
+## Compression results
+
+Compression succeeds only after a complete image downloads and passes validation. If an upload returns 202 with a result URL, the tool waits before fetching it. A 202 during download uses one of the two available download retries. Responses with status 204, 205, 206 or 304 without a reusable cached result cannot supply a complete image.
+
+Each image allows up to five HTTPS redirects. The tool uses GET after 301, 302 and 303. It preserves the method for 307 and 308 and only forwards uploads to the same origin. Downloads never include the API key. All 4xx and 5xx responses count as request failures.
+
 ## Timeouts and retries
 
-By default, uploading and waiting for compression have a 60-second limit. Each image shares a 120-second remote budget including queueing, backoff, key changes and channel switches. The first download byte must arrive within 60 seconds and before the budget expires. Only nonempty HTTP 200 body chunks restart the 60-second idle timer. An active download can continue past 120 seconds without a known file size. No retries start once the budget expires.
+By default, uploading and waiting for compression have a 60-second limit. Each image shares a 120-second remote budget including queueing, backoff, key changes and channel switches. The first download byte must arrive within 60 seconds and before the budget expires. Only nonempty chunks of a 2xx response eligible to contain a complete image restart the 60-second idle timer. An active download can continue past 120 seconds without a known file size. No retries start once the budget expires.
 
 An explicit per-request or total timeout is a hard cap, even when set to 60000 or 120000 respectively. Plugin options `timeoutMs` and `totalTimeoutMs` override process environment variables `TINYIMG_TIMEOUT_MS` and `TINYIMG_TOTAL_TIMEOUT_MS`. The CLI uses the same variables. Use integer milliseconds from 1 to 2147483647. Invalid values use defaults. Changing timeouts preserves cache hits.
 

@@ -207,15 +207,19 @@ describe('compression pipeline', () => {
     expect((await compressFile({ filePath, strategy: 'API_ONLY' })).error).toBeDefined()
     expect(remoteCalls).toEqual(['https://api.tinify.com/shrink'])
   })
-  it('aUTO without keys selects Web', async () => {
+  it.each([200, 201])('downloads and caches a Web result after HTTP %i in AUTO mode without keys', async (status) => {
     const { filePath } = await image()
     initKeyManager({})
     vi.mocked(HttpClient.prototype.request).mockImplementation(async (options) => {
       remoteCalls.push(options.url)
       latestInput = options.body!
-      return { status: 200, headers: {}, data: Buffer.from(JSON.stringify({ output: { url: 'https://example.invalid/output' } })) }
+      return { status, headers: {}, data: Buffer.from(JSON.stringify({ output: { url: 'https://example.invalid/output' } })) }
     })
-    expect((await compressFile({ filePath })).error).toBeUndefined()
+    const first = await compressFile({ filePath })
+    expect(first.error).toBeUndefined()
+    expect(first.compressor).toBe('WebCompressor')
+    expect(await isProcessed(first.buffer)).toBe(true)
+    expect((await compressFile({ filePath })).cached).toBe(true)
     expect(remoteCalls).toEqual(['https://tinypng.com/backend/opt/shrink'])
   })
   it('does not convert a transparent PNG', async () => {

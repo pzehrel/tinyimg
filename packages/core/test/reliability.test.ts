@@ -7,6 +7,31 @@ import { HttpClient } from '../src/http-client'
 
 afterEach(() => vi.useRealTimers())
 
+// Assume timely responses, a valid output URL and a successful first GET.
+// Without redirects, attempt n follows exactly n-1 throttles because
+// only a 429 at attempt < 3 can repeat the Web upload. A 202 with an
+// output URL delays the GET. A 301 without Location cannot start it.
+for (const throttles of [0, 1, 2]) {
+  it(`checks Web result retrieval after ${throttles} rate limits`, async () => {
+    vi.useFakeTimers()
+    const url = 'https://example.invalid/result'
+    for (const status of [200, 201, 202, 204, 301, 400, 429, 503]) {
+      const client = new HttpClient()
+      const request = vi.spyOn(client, 'request')
+      for (let i = 0; i < throttles; i++)
+        request.mockResolvedValueOnce({ status: 429, headers: {}, data: Buffer.alloc(0) })
+      request.mockResolvedValue({ status, headers: {}, data: Buffer.from(JSON.stringify({ output: { url } })) })
+      const download = vi.spyOn(client, 'download').mockResolvedValue(Buffer.from('result'))
+      const result = webCompress(Buffer.from('input'), client).catch(() => null)
+      await vi.runAllTimersAsync()
+      const success = [200, 201, 202].includes(status)
+      expect((await result)?.buffer.toString(), String(status)).toBe(success ? 'result' : undefined)
+      expect(request).toHaveBeenCalledTimes(status === 429 ? 3 : throttles + 1)
+      expect(download.mock.calls.map(([target]) => target)).toEqual(success ? [url] : [])
+    }
+  })
+}
+
 for (const channel of ['api', 'web']) {
   for (const failures of [1, 2, 3, 4]) {
     it(`${channel} bounds GET attempts after ${failures} transient failures without replaying POST`, async () => {
@@ -50,7 +75,7 @@ it.each(['4', 'Thu, 01 Jan 1970 00:00:04 GMT'])('honors Retry-After %s within on
   expect(request.mock.calls.map(([o]) => [o.method, o.timeout])).toEqual([['POST', 5000], ['GET', 5000], ['GET', 1000]])
 })
 
-// For one successful POST, transfer's GET loop starts at attempt 1. Its only
+// Without redirects, after one successful POST, transfer's GET loop starts at attempt 1. Its only
 // back edge increments attempt under attempt < 3. No GET can throw AccountError,
 // the only error that continues the key loop. Hence at most 3 GETs and no
 // further upload, assuming each request settles once. Check all length-three
