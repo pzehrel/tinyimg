@@ -52,7 +52,8 @@ async function imageExtension(buffer: Buffer): Promise<ImageExtension> {
   throw new Error(`Unsupported image format: ${meta.format}`)
 }
 
-export async function compressFile(options: CompressFileOptions): Promise<CompressFileResult> {
+// The first root receives new entries. Additional roots retain access to older project caches.
+export async function compressFile(options: CompressFileOptions, cacheRoots: readonly [string, ...string[]] = [process.cwd()]): Promise<CompressFileResult> {
   const { filePath, strategy = 'AUTO', maxFileSize = 5 * 1024 * 1024, convertPngToJpg: doConvert = false, noCache = false } = options
   let originalBuffer: Buffer = Buffer.alloc(0)
   let originalSize = 0
@@ -93,11 +94,13 @@ export async function compressFile(options: CompressFileOptions): Promise<Compre
     const md5 = crypto.createHash('md5').update(originalBuffer).digest('hex')
     const configHash = crypto.createHash('md5').update(JSON.stringify({ version: 2, strategy, maxFileSize, doConvert })).digest('hex')
     const cacheKey = `${md5}-${configHash}`
-    const projectCacheDir = getCacheDir(process.cwd())
+    const projectCacheDirs = cacheRoots.map(getCacheDir)
     const homeCacheDir = getUserCacheDir()
     if (!noCache) {
-      const cached = await readCache(cacheKey, originalExt, projectCacheDir) || await readCache(cacheKey, originalExt, homeCacheDir)
-      if (cached) {
+      for (const dir of [...projectCacheDirs, homeCacheDir]) {
+        const cached = await readCache(cacheKey, originalExt, dir)
+        if (!cached)
+          continue
         try {
           const outputExt = await imageExtension(cached)
           return result(cached, outputExt, { compressor: 'Cache', cached: true, convertedPngToJpg: originalExt === 'png' && outputExt === 'jpg' })
@@ -164,8 +167,8 @@ export async function compressFile(options: CompressFileOptions): Promise<Compre
     if (!noCache) {
       let cacheDir = homeCacheDir
       try {
-        await fs.access(path.dirname(projectCacheDir))
-        cacheDir = projectCacheDir
+        await fs.access(path.dirname(projectCacheDirs[0]))
+        cacheDir = projectCacheDirs[0]
       }
       catch {}
       try {

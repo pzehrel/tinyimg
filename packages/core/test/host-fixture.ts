@@ -26,7 +26,7 @@ export async function runHostFixture(kind: 'vite' | 'webpack' | 'rsbuild', host:
     for (const [name, target] of [[hostName, hostRoot], ...await Promise.all(['sharp', 'p-limit', 'pathe'].map(async name => [name, await fs.realpath(path.join(pluginRoot, 'node_modules', name))]))]) {
       const link = path.join(dir, 'node_modules', name)
       await fs.mkdir(path.dirname(link), { recursive: true })
-      await fs.symlink(target, link, 'dir')
+      await fs.symlink(target, link, process.platform === 'win32' ? 'junction' : 'dir')
     }
     const png = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'red' } }).png().toBuffer()
     await fs.writeFile(path.join(dir, 'opaque.png'), await markProcessed(png, 'png'))

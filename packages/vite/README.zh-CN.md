@@ -81,6 +81,8 @@ TINYIMG_KEY=your_api_key
 
 ## 缓存和输出行为
 
+同一仓库的 Git 工作树会共享同一 Vite 项目的图片缓存。插件按 Vite 根目录在仓库中的相对路径，使用主工作树对应项目的 `node_modules/.tinyimg`。如果该项目没有 `node_modules`，新结果写入 `~/.tinyimg`。当前工作树已有的缓存仍可读取。无法通过 Git 识别工作树时，插件使用当前 Vite 项目的缓存。
+
 已处理图片不会重复远程压缩，显式开启 PNG 转 JPG 时仅进行本地转换；`--no-cache`（CLI）或 `noCache: true`（插件）只关闭缓存读写。缓存清理保留保存的 API key。PNG 转 JPG 保留文件名，CLI 和插件均默认关闭；分别使用 `--convert` 和 `convertPngToJpg: true` 开启。插件失败时记录错误并保留原图继续构建。插件默认不使用用户保存的 key，`USE_USER_TINYIMG_KEYS=true` 才启用。
 
 Vite processes emitted PNG/JPEG/WebP/AVIF assets in the bundle. Copied `public/` files and inline images are outside this scope.
