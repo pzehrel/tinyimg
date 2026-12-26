@@ -81,6 +81,8 @@ See [`examples/vite`](https://github.com/pzehrel/tinyimg/tree/main/examples/vite
 
 ## Cache and output behavior
 
+Git worktrees share the image cache for each Vite project. The plugin maps the Vite root to the same relative path in the main worktree and uses that project’s `node_modules/.tinyimg`. If the project has no `node_modules`, new results go to `~/.tinyimg`. The plugin still reads existing entries in the current worktree. If Git cannot identify the worktree, the plugin uses the current Vite project’s cache.
+
 Processed sources skip remote compression; explicitly requested PNG-to-JPG conversion is performed locally. `--no-cache` (CLI) or `noCache: true` (plugins) disables cache reads and writes, without forcing marked sources to be recompressed. Cache clearing preserves saved API keys. PNG-to-JPG conversion keeps the filename; it defaults to off for both the CLI and plugins. Use `--convert` (CLI) or `convertPngToJpg: true` (plugins) to enable it. Plugins report compression errors and keep the original asset. Saved user keys are disabled in plugins unless `USE_USER_TINYIMG_KEYS=true`.
 
 Vite processes emitted PNG/JPEG/WebP/AVIF assets in the bundle. Copied `public/` files and inline images are outside this scope.

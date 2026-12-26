@@ -57,8 +57,18 @@ jobs:
         run: pnpm exec tsc --noEmit
 
   test:
-    name: Test
-    runs-on: ubuntu-latest
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            name: Test
+          - os: windows-latest
+            name: Test (Windows)
+          - os: macos-latest
+            name: Test (macOS)
     env:
       NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
     steps:

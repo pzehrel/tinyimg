@@ -9,6 +9,7 @@ import { createLocaleI18n } from '@pz4l/tinyimg-locale'
 import pLimit from 'p-limit'
 import path from 'pathe'
 import { createLogger, loadEnv } from 'vite'
+import { resolveCacheRoots } from './cache-roots'
 
 const t = createLocaleI18n()
 
@@ -58,6 +59,7 @@ export interface PluginOptions extends Omit<CompressFileOptions, 'filePath'> {
 }
 
 export default function tinyimgVite(options: PluginOptions = {}): any {
+  let root: string
   let publicPath = ''
   let logger = createLogger()
   const plugin: Plugin = {
@@ -68,6 +70,7 @@ export default function tinyimgVite(options: PluginOptions = {}): any {
       return options.renameConvertedFiles ? 'tinyimg:renameConvertedFiles' : undefined
     },
     configResolved(config) {
+      root = config.root
       publicPath = config.base
       logger = config.logger
       const env = loadEnv(config.mode, config.envDir, '')
@@ -84,6 +87,7 @@ export default function tinyimgVite(options: PluginOptions = {}): any {
       const renames = new Map<string, string>()
       const images = Object.entries(bundle).filter(([name]) => /\.(?:png|jpg|jpeg|webp|avif)$/i.test(name))
 
+      const cacheRoots = root && images.length && !options.noCache ? await resolveCacheRoots(root) : undefined
       const convertiblePngs: string[] = []
 
       const reporter = createReporter({
@@ -123,7 +127,7 @@ export default function tinyimgVite(options: PluginOptions = {}): any {
                 totalTimeoutMs: options.totalTimeoutMs,
                 convertPngToJpg: options.convertPngToJpg,
                 noCache: options.noCache,
-              })
+              }, cacheRoots)
 
               const ok = reporter.track(result)
               if (!ok) {

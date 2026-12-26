@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { markProcessed } from '@pz4l/tinyimg-core'
 import path from 'pathe'
 import sharp from 'sharp'
@@ -11,11 +11,13 @@ it('built plugins load and the CLI works outside the repository working director
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tinyimg-distribution-'))
   try {
     const packages = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-    for (const name of ['vite', 'webpack', 'rsbuild']) {
-      const module = path.join(packages, name, 'dist/index.mjs')
-      const code = `await import(${JSON.stringify(module)}); console.log('loaded')`
+    for (const [name, suffix] of [['vite', ' #1'], ['webpack', ' 中文'], ['rsbuild', ' 100%']]) {
+      const dist = path.join(dir, name + suffix)
+      await fs.symlink(path.join(packages, name, 'dist'), dist, process.platform === 'win32' ? 'junction' : 'dir')
+      const moduleUrl = pathToFileURL(path.join(dist, 'index.mjs')).href
+      const code = `await import(${JSON.stringify(moduleUrl)}); console.log('loaded')`
       expect(execFileSync(process.execPath, ['--input-type=module', '-e', code], { cwd: dir, encoding: 'utf8' }).trim()).toBe('loaded')
-      const requireCode = `require(${JSON.stringify(path.join(packages, name, 'dist/index.cjs'))}); console.log('loaded')`
+      const requireCode = `require(${JSON.stringify(path.join(dist, 'index.cjs'))}); console.log('loaded')`
       expect(execFileSync(process.execPath, ['-e', requireCode], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()).toBe('loaded')
     }
     const cli = path.join(packages, 'cli', 'dist/index.mjs')
